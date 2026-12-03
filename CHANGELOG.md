@@ -6,6 +6,8 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-02
+
 ### Changed
 
 - A record's actions show on labeled lines instead of behind panels: **Look up** lists every
@@ -121,7 +123,8 @@ All notable changes are listed here. The format follows
 - Reads tenantctl's JSON, its table format and `--csv`.
 - New shells get `TENANTCTL_OUTPUT=json` unless it is already set.
 
-[Unreleased]: https://github.com/willstarnet/tern-tenantctl/compare/v0.4.1...HEAD
+[Unreleased]: https://github.com/willstarnet/tern-tenantctl/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/willstarnet/tern-tenantctl/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/willstarnet/tern-tenantctl/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/willstarnet/tern-tenantctl/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/willstarnet/tern-tenantctl/compare/v0.2.0...v0.3.0

@@ -127,7 +127,8 @@ tern plugin install github.com/willstarnet/tern-tenantctl --force   # update
 tern plugin remove tern-tenantctl                                   # uninstall
 ```
 
-Requires Tern 0.9 or later and tenantctl 0.2 or later. To run a local checkout instead,
+Requires Tern 0.9 or later and tenantctl 0.2 or later; live reports, one-run actions on picked rows
+and the actions for the newer commands need tenantctl 0.3. To run a local checkout instead,
 `tern plugin link <dir>` uses it in place; `tern plugin unlink tern-tenantctl` undoes that.
 
 **Open a new pane after installing.** The plugin gives new shells `TENANTCTL_OUTPUT=json` (see
