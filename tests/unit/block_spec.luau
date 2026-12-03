@@ -186,7 +186,29 @@ describe("several rows", function()
 		expect(buttons(block.view(fake.ui, state, 0))["Pick several"]).toBe(`pick=r{list.id}:data`)
 	end)
 
-	it("runs an action on each picked row, a few at a time", function()
+	-- tenantctl's `--targets` envelope for `command`, with `items` as `data`.
+	local function targets(status: number, command: string, items: string): block.Result
+		return {
+			status = status,
+			stdout = `\{\n"ok": true, "command": "{command}", "data": [{items}], "meta": \{"count": 2, "truncated": false}\n}`,
+			stderr = "",
+			timed_out = false,
+		}
+	end
+
+	-- The **Last action** badge of each row of the list (the last table: activity comes first).
+	local function badges(state: block.State): { any }
+		local tables = fake.find(block.view(fake.ui, state, 0), "table")
+		local tbl = tables[#tables]
+		local p = tbl.p :: any
+		local out = {}
+		for i, row in p.rows do
+			out[i] = row.cells[2].badge
+		end
+		return out
+	end
+
+	it("runs an action on every picked row in one tenantctl run", function()
 		local state, list = listed()
 		local path = `r{list.id}:data`
 		block.togglePicking(state, path)
@@ -198,18 +220,130 @@ describe("several rows", function()
 		-- a Windows-only action skips the iPhone
 		expect(#block.bulkPlan(state, path, "Rotate LAPS")).toBe(1)
 		local runs = block.addBatch(state, "Sync", items, nil)
-		expect(runs[1].status).toBe("queued")
-		expect(#block.due(state)).toBe(2)
-		block.settle(state, runs[1], ok(SYNCED), 1)
-		expect({ block.summary(state, runs[1]) }).toEqual({ nil, nil, nil })
-		block.settle(state, runs[2], result("error-forbidden.json", 4), 1)
-		expect({ block.summary(state, runs[2]) }).toEqual({ "error", "Sync finished", "1 done, 1 failed" })
+		expect(lines(runs)).toEqual({ `tenantctl intune devices sync --targets {LAPTOP},{IPHONE}` })
+		expect(runs[1].status).toBe("running")
+		expect(badges(state)[1].text).toBe("running")
+		block.settle(
+			state,
+			runs[1],
+			targets(
+				1,
+				"intune devices sync",
+				`\{"target": "{LAPTOP}", "ok": true, "result": \{}}, `
+					.. `\{"target": "{IPHONE}", "ok": false, "error": \{"code": "FORBIDDEN", "message": "Not allowed."}}`
+			),
+			1
+		)
+		expect({ block.summary(state, runs[1]) }).toEqual({ "error", "Sync finished", "1 done, 1 failed" })
 		-- each row says how it went
-		local tbl = fake.find(block.view(fake.ui, state, 0), "table")[1]
-		local p = tbl.p :: any
+		local p = (fake.find(block.view(fake.ui, state, 0), "table")[1]).p :: any
 		expect(p.multi).toBe(true)
-		expect(p.rows[1].cells[2]).toEqual({ badge = { text = "Sync", tone = "success" } })
-		expect(p.rows[2].cells[2].badge.text).toBe("Sync failed")
+		expect(badges(state)[1]).toEqual({ text = "Sync", tone = "success" })
+		expect(badges(state)[2].text).toBe("Sync failed")
+		expect(fake.texts(block.view(fake.ui, state, 0))).toContain("Jane's iPhone  failed  Not allowed.")
+	end)
+
+	it("asks once to approve a change to every picked row", function()
+		local state, list = listed()
+		local path = `r{list.id}:data`
+		local MAC = "9c4f6e21-3a8b-4d70-b215-8e1f5c3d2b33"
+		local runs = block.addBatch(state, "Wipe", {
+			{ line = `tenantctl intune devices wipe {LAPTOP}`, row = `{path}#1`, name = "LAPTOP-0042" },
+			{ line = `tenantctl intune devices wipe {MAC}`, row = `{path}#3`, name = "MAC-0007" },
+		}, nil)
+		local line = `tenantctl intune devices wipe --targets {LAPTOP},{MAC}`
+		expect(lines(runs)).toEqual({ line })
+		block.settle(state, runs[1], {
+			status = 3,
+			-- as tenantctl prints it: pretty JSON, `{` and `}` on lines of their own
+			stdout = `\{\n"ok": false, "confirmationRequired": true, "command": "intune devices wipe", "preview": \{`
+				.. `"targets": [\{"target": "{LAPTOP}", "preview": \{"action": "Wipe LAPTOP-0042"}}], `
+				.. `"leftOut": [\{"target": "{MAC}", "error": \{"code": "NOT_FOUND", "message": "Gone."}}]}, `
+				.. `"confirm": \{"token": "t0k", "expiresAt": "2026-12-02T10:00:00.000Z", "rerun": "{line} --confirm t0k"}\n}`,
+			stderr = "",
+			timed_out = false,
+		}, 0.5)
+		expect(runs[1].status).toBe("approval")
+		expect({ block.summary(state, runs[1]) }).toEqual({ "info", "Approval needed", "Wipe" })
+		local all = buttons(block.view(fake.ui, state, 0))
+		expect(all["Approve"]).toBe(`run={line} --confirm t0k`)
+		expect(all["Approve all"]).toBeNil()
+		expect(badges(state)[1].text).toBe("Approve")
+		expect(badges(state)[3].text).toBe("Wipe failed")
+		-- one approval runs it for every row, in the same workspace
+		local approving = block.submit(state, `{line} --confirm t0k`, nil, state.current)
+		expect(#approving).toBe(1)
+		expect(runs[1].status).toBe("approved")
+		local w = block.space(state, state.current) :: block.Workspace
+		expect(#w.activity).toBe(2)
+		block.settle(
+			state,
+			approving[1],
+			targets(
+				1,
+				"intune devices wipe",
+				`\{"target": "{LAPTOP}", "ok": true, "result": \{}}, `
+					.. `\{"target": "{MAC}", "ok": false, "error": \{"code": "NOT_FOUND", "message": "Gone."}}`
+			),
+			2
+		)
+		expect({ block.summary(state, approving[1]) }).toEqual({ "error", "Wipe finished", "1 done, 1 failed" })
+		expect(badges(state)[1]).toEqual({ text = "Wipe", tone = "success" })
+		expect(badges(state)[3].text).toBe("Wipe failed")
+	end)
+
+	it("builds one --targets line only for rows that differ in their first argument", function()
+		local function plan(...: string): { block.Item }
+			local out = {}
+			for i, line in { ... } do
+				table.insert(out, { line = line, row = `r1:data#{i}`, name = "" })
+			end
+			return out
+		end
+		expect(
+			(
+				block.bulkLine(
+					plan(
+						"tenantctl --profile prod intune devices sync PC-1 --wait-seconds 0",
+						"tenantctl --profile prod intune devices sync PC-2 --wait-seconds 0"
+					)
+				)
+			)
+		).toBe("tenantctl --profile prod intune devices sync --targets PC-1,PC-2 --wait-seconds 0")
+		expect(
+			(
+				block.bulkLine(
+					plan(
+						"tenantctl intune devices sync --wait-seconds 0 --device PC-1",
+						"tenantctl intune devices sync --wait-seconds 0 --device PC-2"
+					)
+				)
+			)
+		).toBe("tenantctl intune devices sync --wait-seconds 0 --targets PC-1,PC-2")
+		-- a single row runs as it always did
+		expect((block.bulkLine(plan("tenantctl intune devices sync PC-1")))).toBeNil()
+		-- anything else differing, a value with a comma, the record in a later argument: one run per row
+		expect(
+			(
+				block.bulkLine(
+					plan(
+						"tenantctl intune devices sync PC-1 --wait-seconds 0",
+						"tenantctl intune devices sync PC-2 --wait-seconds 5"
+					)
+				)
+			)
+		).toBeNil()
+		expect((block.bulkLine(plan("tenantctl entra users get 'Doe, Jane'", "tenantctl entra users get bob")))).toBeNil()
+		expect(
+			(
+				block.bulkLine(
+					plan(
+						"tenantctl entra groups remove-member Sales ann@contoso.com",
+						"tenantctl entra groups remove-member Sales bob@contoso.com"
+					)
+				)
+			)
+		).toBeNil()
 	end)
 end)
 

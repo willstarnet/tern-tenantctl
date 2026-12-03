@@ -15,6 +15,11 @@ All notable changes are listed here. The format follows
   holds the related records' buttons.
 - **BitLocker key** shows the recovery keys, not only their ids (it runs `bitlocker-key --reveal`;
   tenantctl records the reveal in the Entra audit log). **Reveal BitLocker key** is gone.
+- An action on picked rows runs once for all of them (`tenantctl … --targets <a>,<b>,…`; needs a
+  tenantctl with `--targets`) instead of once per row, so a change to several rows asks for one
+  approval, and with `confirmMode token` one **Approve** runs it for the whole set instead of
+  **Approve all**. Each row's **Last action** still says how it went. Rows whose command lines
+  differ in more than the record still run one at a time.
 
 ### Added
 

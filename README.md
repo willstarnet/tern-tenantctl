@@ -99,9 +99,10 @@ time. Nothing is typed into your terminal. The panel is a workspace per record y
 - **Work on these** over a list of records in the terminal (`intune devices list`) opens the
   list as a workspace too. There, and under any list of records in the panel, **Pick several**
   turns on checkboxes: pick the rows (shift-click picks a range, Esc clears), then choose an
-  action under the table to run it on each picked row, four at a time. A row without that action
-  (Rotate LAPS on an iPhone) is skipped, a **Last action** column says how each row went, and the
-  activity entry sums it up, with **Approve all** when tenantctl asks to confirm.
+  action under the table to run it on every picked row in one tenantctl run (`--targets`), with
+  one approval for the whole set. A row without that action (Rotate LAPS on an iPhone) is skipped,
+  a **Last action** column says how each row went, and the activity entry sums it up, with
+  **Approve** when tenantctl asks to confirm.
 
 Actions run with the same program path and `--profile` as the command that printed the view, from
 your login shell's `PATH`. The workspaces survive a restart; an action that was still running then
