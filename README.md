@@ -15,6 +15,10 @@ tenantctl intune devices list --top 50          # a table; click a row for every
 tenantctl entra users get jane                  # labeled fields, dates with their age
 ```
 
+![tenantctl troubleshoot user as a native view: the verdict, findings ranked by severity with a Run button for each fix, the user's actions, then the account, MFA and sign-in sections](docs/screenshots/troubleshoot-user.png)
+
+<sub>Screenshots use invented data (contoso.com).</sub>
+
 ## What you get
 
 - **Reports** (`troubleshoot`, `get`, `status`, `health overview`): the verdict or summary first,
@@ -45,6 +49,8 @@ checks, each ticked off with its time as it lands (or its error code, or *still 
 tenantctl stopped waiting for it), and each one's data as it arrives; the full report replaces it
 at the end. Help, `--version` and output the lens can't read stay raw.
 
+![A troubleshoot report while it runs: Overview and MFA checked with their times, Risk failed with FORBIDDEN, the other sections still loading, and the sections that landed shown below](docs/screenshots/live-report.png)
+
 ## Actions
 
 Select a device in `tenantctl intune devices list` (or under a user in `troubleshoot user`) and its
@@ -55,8 +61,11 @@ card shows its actions on three labeled lines:
 - **Change**: **Sync**, **Restart**, **Rotate LAPS**, then **More**;
 - **Related**: **User** and **Defender machine**.
 
-Select a user and **Look up** has **Troubleshoot**, **Sign-ins**, **Groups**, **Licenses** and its
-other Entra reads, and **Change** leads with **Revoke sessions** and **Reset password**. Every
+![tenantctl intune devices list with the LAPTOP-0042 row selected: a card with Look up, Change and Related actions over every field of the device](docs/screenshots/device-actions.png)
+
+Select a user and **Look up** has **Troubleshoot**, **Investigate**, **Sign-ins**, **Groups**,
+**Licenses** and its other Entra reads, and **Change** leads with **Revoke sessions**, **Reset
+password** and **Contain**. Every
 tenantctl command that takes a record as its argument is offered on that record, for users,
 groups, Intune and Entra devices, Defender machines, Autopilot devices, apps, policies, incidents,
 alerts, mailboxes, inbox rules, sites, files, teams and more:
@@ -88,6 +97,8 @@ user files** (Windows), **Fresh start, keep user files**; a Defender machine get
 
 A click runs the action in the **tenantctl** block, a panel that opens below the pane the first
 time. Nothing is typed into your terminal. The panel is a workspace per record you work on:
+
+![The tenantctl panel below the pane: a workspace for LAPTOP-0042 with its actions at the top and its details read whole](docs/screenshots/panel.png)
 
 - The record opens in its own tab, read whole first (`intune devices get`, `entra users get`), with
   its actions at the top; a button spins while its command runs.
