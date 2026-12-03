@@ -1,6 +1,7 @@
-// Writes tests/fixtures/<name>.json and <name>.txt: what tenantctl prints for synthetic results,
-// in JSON and in its terminal table format, rendered by tenantctl's own output code so the lens
-// specs read exactly what the CLI prints. Needs a tenantctl checkout:
+// Writes tests/fixtures/<name>.json, <name>.txt and <name>.stream: what tenantctl prints for
+// synthetic results, in JSON, in its terminal table format and with `--stream` (a report's
+// sections as they land, then the result on one line), rendered by tenantctl's own output code
+// so the lens specs read exactly what the CLI prints. Needs a tenantctl checkout:
 //
 //   bun scripts/gen-fixtures.ts [path/to/tenantctl]   (default ../tenantctl)
 //
@@ -15,8 +16,13 @@ const errors = await import(join(src, 'src/core/errors.ts'));
 const out = join(import.meta.dir, '..', 'tests', 'fixtures');
 mkdirSync(out, { recursive: true });
 
+// A report's sections as `--stream` prints them: the names its `start` event lists, in the
+// report's order, then each section's value before the report shapes it (`{ error }` when it
+// failed), in the order they land.
+type Sections = { start: string[]; landed: { name: string; ms: number; data: unknown }[] };
+
 type Fixture =
-  | { kind: 'success'; command: string; result: unknown; fields?: string[] }
+  | { kind: 'success'; command: string; result: unknown; fields?: string[]; sections?: Sections }
   | { kind: 'error'; code: string; message: string; hint?: string; details?: unknown; requestId?: string }
   | { kind: 'confirm'; payload: Record<string, unknown> };
 
@@ -24,6 +30,96 @@ const fixtures: Record<string, Fixture> = {
   'troubleshoot-user': {
     kind: 'success',
     command: 'troubleshoot user',
+    sections: {
+      start: [
+        'overview',
+        'mfa',
+        'signins',
+        'risk',
+        'devices',
+        'skuNames',
+        'autoReply',
+        'inboxRules',
+        'mailboxForwarding',
+      ],
+      landed: [
+        {
+          name: 'overview',
+          ms: 412,
+          data: {
+            id: '3f1c2a9e-5b7d-4c11-9e2a-7d8b6c5a4f30',
+            displayName: 'Jane Doe',
+            userPrincipalName: 'jane@contoso.com',
+            accountEnabled: false,
+            userType: 'Member',
+            createdDateTime: '2024-02-01T09:12:00Z',
+            lastPasswordChangeDateTime: '2026-10-09T08:00:00Z',
+          },
+        },
+        {
+          name: 'mfa',
+          ms: 655,
+          data: {
+            registered: true,
+            methods: [
+              { type: 'Password', createdDateTime: '2024-02-01T09:12:00Z' },
+              { type: 'Microsoft Authenticator', detail: 'iPhone 15, app 6.8.50' },
+            ],
+          },
+        },
+        { name: 'risk', ms: 702, data: { error: { code: 'FORBIDDEN', message: 'Risk detections need Entra ID P2.' } } },
+        {
+          name: 'devices',
+          ms: 1180,
+          data: {
+            items: [
+              {
+                id: '0b8d1c3e-8f4e-4b39-9a51-6c2f0e7d1a11',
+                deviceName: 'LAPTOP-0042',
+                operatingSystem: 'Windows',
+                complianceState: 'noncompliant',
+                lastSyncDateTime: '2026-11-17T10:00:00Z',
+              },
+              {
+                id: '5e2a7b90-1d44-4f6a-8c3b-2b9d0a6e7f22',
+                deviceName: "Jane's iPhone",
+                operatingSystem: 'iOS',
+                complianceState: 'compliant',
+                lastSyncDateTime: '2026-11-20T08:30:00Z',
+              },
+            ],
+            truncated: false,
+          },
+        },
+        { name: 'skuNames', ms: 1310, data: { 'c42b9cae-ea4f-4ab7-9717-81576235ccac': 'SPE_E3' } },
+        { name: 'autoReply', ms: 1702, data: { status: 'disabled' } },
+        {
+          name: 'inboxRules',
+          ms: 1915,
+          data: [{ displayName: 'Newsletters', isEnabled: true, moveToFolder: 'Reading' }],
+        },
+        {
+          name: 'mailboxForwarding',
+          ms: 2240,
+          data: { forwardingSmtpAddress: null, deliverToMailboxAndForward: false },
+        },
+        {
+          name: 'signins',
+          ms: 2930,
+          data: {
+            items: [
+              { createdDateTime: '2026-11-19T16:02:11Z', appDisplayName: 'Microsoft Teams', status: { errorCode: 0 } },
+              {
+                createdDateTime: '2026-11-18T07:44:00Z',
+                appDisplayName: 'Microsoft Teams',
+                status: { errorCode: 50126, failureReason: 'Invalid username or password.' },
+              },
+            ],
+            truncated: false,
+          },
+        },
+      ],
+    },
     result: {
       user: {
         id: '3f1c2a9e-5b7d-4c11-9e2a-7d8b6c5a4f30',
@@ -302,9 +398,19 @@ const fixtures: Record<string, Fixture> = {
 for (const [name, fixture] of Object.entries(fixtures)) {
   let json: string;
   let text: string;
+  // `--stream` (src/cli.ts): every event and the result on a line of its own
+  const stream: string[] = [];
   if (fixture.kind === 'success') {
     json = output.renderSuccess(fixture.command, fixture.result, { format: 'json', fields: fixture.fields });
     text = output.renderSuccess(fixture.command, fixture.result, { format: 'table', fields: fixture.fields });
+    const command = fixture.command;
+    if (fixture.sections) {
+      stream.push(JSON.stringify({ event: 'start', sections: fixture.sections.start, command }));
+      for (const s of fixture.sections.landed) {
+        stream.push(JSON.stringify({ event: 'section', section: s.name, ms: s.ms, data: s.data, command }));
+      }
+    }
+    stream.push(JSON.stringify(output.envelope(command, fixture.result, fixture.fields)));
   } else if (fixture.kind === 'error') {
     const error = new errors.CliError(fixture.code, fixture.message, {
       hint: fixture.hint,
@@ -313,13 +419,16 @@ for (const [name, fixture] of Object.entries(fixtures)) {
     });
     json = output.renderError(error, 'json');
     text = output.renderError(error, 'table');
+    stream.push(JSON.stringify({ ok: false, error: error.toJSON() }));
   } else {
     json = output.renderConfirmation(fixture.payload, 'json');
     text = output.renderConfirmation(fixture.payload, 'table');
+    stream.push(JSON.stringify(fixture.payload));
   }
   // A terminal trims trailing blanks from every row; the lens sees lines that way.
   const trim = (s: string) => `${s.split('\n').map((line) => line.trimEnd()).join('\n')}\n`;
   writeFileSync(join(out, `${name}.json`), trim(json));
   writeFileSync(join(out, `${name}.txt`), trim(text));
+  writeFileSync(join(out, `${name}.stream`), trim(stream.join('\n')));
 }
 console.log(`gen-fixtures: ${Object.keys(fixtures).length} fixtures from ${src}`);

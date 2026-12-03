@@ -1,7 +1,8 @@
 --!strict
 -- A `Doc` as a native view. Reports (objects) become a headline, findings, a key/value grid and
 -- sections; lists become tables whose rows open a detail card; errors and confirmations become
--- cards. `ui` is `tern.ui`, passed in so the specs can run without Tern.
+-- cards. A report still running (tenantctl `--stream`) shows its sections as they land. `ui` is
+-- `tern.ui`, passed in so the specs can run without Tern.
 
 local json = require("./json")
 local format = require("./format")
@@ -9,6 +10,7 @@ local output = require("./output")
 local actions = require("./actions")
 local records = require("./records")
 local run = require("./run")
+local stream = require("./stream")
 
 type Value = json.Value
 type Doc = output.Doc
@@ -1181,6 +1183,131 @@ local function render(ui: UI, doc: Doc, opts: Opts): Node
 	return with(ui.col(nodes), { role = "tenantctl.view" })
 end
 
+-- How long a section took: `812 ms`, `2.4 s`.
+local function took(ms: number?): string
+	if ms == nil then
+		return ""
+	elseif ms < 1000 then
+		return `{math.floor(ms)} ms`
+	end
+	return string.format("%.1f s", ms / 1000)
+end
+
+-- A running report's line for one section: a check and its time once it landed, its error code
+-- when it failed, a clock when tenantctl stopped waiting for it, a spinner while it is on its way.
+local function checkLine(ui: UI, s: stream.Section): Node
+	local name = format.label(s.name)
+	local mark: Node
+	local spans: { Span | string }
+	local title: string? = nil
+	if s.status == "done" then
+		mark = ui.node("icon", { name = "check", tone = "success" })
+		spans = { name, ui.span(`  {took(s.ms)}`, "muted") }
+	elseif s.status == "failed" then
+		mark = ui.node("icon", { name = "x", tone = "error" })
+		spans = { name, ui.span(`  {s.code or "ERROR"}`, "error") }
+		if s.message then
+			table.insert(spans, ui.span(`  {s.message}`, "muted"))
+		end
+	elseif s.status == "timeout" then
+		-- the result lists it as not checked
+		mark = ui.node("icon", { name = "clock", tone = "warning" })
+		spans = { name, ui.span("  still loading", "warning") }
+		title = s.message
+	else
+		mark = ui.node("spinner", { style = "braille" })
+		spans = { ui.span(name, "muted") }
+	end
+	local label = ui.text(spans)
+	if title then
+		label = with(label, { title = title })
+	end
+	return with(ui.row({ mark, label }), { align = "center", gap = "sm", role = "tenantctl.check" })
+end
+
+-- A list result (`{items, truncated, total}`) as its items; anything else as it is.
+local function listItems(v: Value): Value
+	local list = json.get(v, "items")
+	if list == nil or list.kind ~= "array" then
+		return v
+	end
+	for _, k in keys(v) do
+		if k ~= "items" and k ~= "truncated" and k ~= "total" then
+			return v
+		end
+	end
+	return list
+end
+
+-- A section that landed, under its name: a table, a list or fields, as in a result.
+local function landedSection(ui: UI, s: stream.Section, opts: Opts): Node
+	local v = listItems(s.data or json.NULL)
+	local path = root(opts, `live.{s.name}`)
+	local count: number? = nil
+	local body: { Node }
+	if v.kind == "array" then
+		local list = v.items :: { Value }
+		count = #list
+		if isRowList(v) then
+			body = tableView(ui, list, path, opts, nil)
+		elseif #list == 0 then
+			body = { ui.text(ui.span("None", "dim")) }
+		else
+			body = { ui.text(format.summary(v, 400)) }
+		end
+	else
+		body = report(ui, v, path, opts, nil, nil)
+	end
+	local long = count ~= nil and count > FOLD_ROWS and opts.selected[path] == nil
+	return fold(ui.section(sectionHead(ui, s.name, count), body), long)
+end
+
+-- What a report still running shows besides its sections.
+export type Running = {
+	-- how the run started tenantctl: the head names the record it is about
+	inv: actions.Invocation?,
+	-- ms since the run started, for the timer
+	age: number?,
+	-- stderr lines so far
+	notes: { string },
+}
+
+-- A report while it runs: its command and the record it is about, how many of its sections are
+-- in, a line per section, then each section that landed as a section of its own.
+local function progress(ui: UI, p: stream.Progress, opts: Opts, running: Running): Node
+	local head: { Span | string } = { ui.span(p.command or "tenantctl", "strong") }
+	local inv = running.inv
+	local _, arg = actions.targetOf(if inv then inv.id else nil)
+	local subject = if inv and arg then inv.values[arg] else nil
+	if subject then
+		table.insert(head, `  {subject}`)
+	end
+	local lines: { Node } = {}
+	local settled = 0
+	for _, s in p.sections do
+		if s.status ~= "pending" then
+			settled += 1
+		end
+		table.insert(lines, checkLine(ui, s))
+	end
+	local status: { Node } = { ui.text(ui.span(`{settled} of {#p.sections} checked`, "muted")) }
+	if running.age then
+		table.insert(status, ui.node("elapsed", { age = math.max(0, math.floor(running.age)) }))
+	end
+	local nodes: { Node } = {
+		clearCorner(ui, ui.text(head)),
+		with(ui.row(status), { align = "center" }),
+		with(ui.col(lines), { gap = "xs" }),
+	}
+	for _, s in p.landed do
+		table.insert(nodes, landedSection(ui, s, opts))
+	end
+	if #running.notes > 0 then
+		table.insert(nodes, notesView(ui, running.notes))
+	end
+	return with(ui.col(nodes), { role = "tenantctl.view" })
+end
+
 -- The actions bar of the record a workspace is about: every action on it, the reads included.
 local function recordBar(ui: UI, opts: Opts, path: string, entity: Entity): Node?
 	local inv = opts.inv
@@ -1198,6 +1325,7 @@ end
 
 return {
 	render = render,
+	progress = progress,
 	recordBar = recordBar,
 	titleOf = titleOf,
 	MAX_ROWS = MAX_ROWS,

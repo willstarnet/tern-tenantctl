@@ -40,7 +40,10 @@ tenantctl entra users get jane                  # labeled fields, dates with the
 
 While a command runs you see its raw output, so a device-code sign-in or a `[y/N]` approval
 prompt shows and takes your answer as usual; the native view replaces it when the command ends.
-Help, `--version` and output the lens can't read stay raw.
+A report (`troubleshoot …`, `investigate …`) fills in while it runs instead: the sections it
+checks, each ticked off with its time as it lands (or its error code, or *still loading* when
+tenantctl stopped waiting for it), and each one's data as it arrives; the full report replaces it
+at the end. Help, `--version` and output the lens can't read stay raw.
 
 ## Actions
 
@@ -145,6 +148,12 @@ where long values are cut at 60 characters.
   `tenantctl x && echo done`, or with Settings › Terminal › Native command output off) print JSON.
   To keep tables there, `export TENANTCTL_OUTPUT=table` in your shell rc; the lens then reads the
   table format.
+- The hook also sets `TENANTCTL_STREAM=1`: tenantctl then prints a report's sections as JSON
+  lines as they land, then the result on a line of its own, and the lens draws the sections while
+  the report runs. Tern hands a lens each line once eight more terminal rows follow it, so the
+  view trails the terminal by a few sections and the last ones arrive with the result. A
+  tenantctl without `--stream`, or table output, prints as before and the lens reads it as before.
+  A `TENANTCTL_STREAM` you set yourself wins.
 - Output over 4 MiB stays raw (`--all` on a very large tenant).
 
 ## Privacy
@@ -152,9 +161,9 @@ where long values are cut at 60 characters.
 - Command output is read in Tern's host process and kept only to draw the view; it is never
   written, logged or sent anywhere. No network requests and no files besides the plugin's own
   store; the only process it starts is tenantctl, when you click an action.
-- The changes outside the view are the `TENANTCTL_OUTPUT` variable in new shells and the actions
-  you click. Action links carry a secret only the plugin knows, so a link printed in a terminal
-  can't run anything.
+- The changes outside the view are the `TENANTCTL_OUTPUT` and `TENANTCTL_STREAM` variables in new
+  shells and the actions you click. Action links carry a secret only the plugin knows, so a link
+  printed in a terminal can't run anything.
 
 ## Development
 
@@ -170,6 +179,7 @@ bash scripts/check.sh    # format, lint, types, unit tests
 | `lens/json.luau` | JSON decoder that keeps member order |
 | `lens/text.luau` | Reads tenantctl's table format and `--csv` |
 | `lens/output.luau` | One run's lines into a result, error or confirmation, plus notes |
+| `lens/stream.luau` | A report's sections so far, from the events tenantctl `--stream` prints while it runs |
 | `lens/format.luau` | Labels, status tones, dates |
 | `lens/records.luau` | What kind of record each part of a command's output is |
 | `lens/actions.luau` | The commands that act on a record and its relations, as command lines |

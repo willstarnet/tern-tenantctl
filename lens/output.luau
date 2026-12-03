@@ -1,11 +1,13 @@
 --!strict
 -- What a tenantctl run printed, read into a `Doc`: a result, an error or a confirmation request,
--- plus the notes it wrote to stderr. JSON (the envelope `--output json` prints) is read first; the
--- terminal table format and `--csv` are read when there is no JSON. Anything else (help,
--- `--version`, a crash) gives nil and the lens shows the raw output.
+-- plus the notes it wrote to stderr. JSON (the envelope `--output json` prints, pretty or as the
+-- last line of `--stream`) is read first; the terminal table format and `--csv` are read when
+-- there is no JSON. Anything else (help, `--version`, a crash) gives nil and the lens shows the
+-- raw output.
 
 local json = require("./json")
 local text = require("./text")
+local stream = require("./stream")
 type Value = json.Value
 
 export type Meta = {
@@ -175,6 +177,32 @@ local function readJson(lines: { string }): Doc?
 	return fromEnvelope(doc, notes)
 end
 
+-- `--stream` output: a report's events, then the envelope on one line, the last compact JSON line
+-- that isn't an event. The lines besides the events and the envelope are notes. Also says whether
+-- `lines` are a stream at all: one whose result is missing or cut short reads as nothing.
+local function readStream(lines: { string }): (Doc?, boolean)
+	local events = false
+	for i = #lines, 1, -1 do
+		local line = lines[i]
+		if stream.isEvent(line) then
+			events = true
+		elseif string.sub(line, 1, 2) == '{"' then
+			local doc = json.decode(line)
+			if doc == nil or doc.kind ~= "object" then
+				return nil, true
+			end
+			local notes: { string } = {}
+			for j, l in lines do
+				if j ~= i and not stream.isEvent(l) and string.match(l, "%S") then
+					table.insert(notes, l)
+				end
+			end
+			return fromEnvelope(doc, notes), true
+		end
+	end
+	return nil, events
+end
+
 local function readError(lines: { string }): Doc?
 	for i, line in lines do
 		local code, message = string.match(line, "^Error %[([%u_]+)%]: (.*)$")
@@ -277,6 +305,10 @@ local function read(lines: { string }, args: { string }): Doc?
 	if fromJson then
 		return fromJson
 	end
+	local streamed, isStream = readStream(lines)
+	if isStream then
+		return streamed
+	end
 	local err = readError(lines)
 	if err then
 		return err
@@ -296,4 +328,8 @@ return {
 	read = read,
 	requestedFormat = requestedFormat,
 	isHelp = isHelp,
+	-- the lines worth keeping as notes (not blank), for a view drawn before the run ends
+	notes = function(lines: { string }): { string }
+		return notesOf(lines, 1, #lines)
+	end,
 }

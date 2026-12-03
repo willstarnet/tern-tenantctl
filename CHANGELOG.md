@@ -25,6 +25,11 @@ All notable changes are listed here. The format follows
 
 - A `bitlocker-key` run without `--reveal` leads with **Reveal keys**, and a `laps` run without it
   with **Reveal LAPS password**.
+- Reports (`troubleshoot …`, `investigate …`) fill in while they run: once tenantctl names the
+  sections it checks, the view lists them, each with a check and its time when it is in, its
+  error code when it failed, *still loading* when tenantctl stopped waiting for it, and shows
+  each section that landed. New shells get `TENANTCTL_STREAM=1` for this (needs a tenantctl with
+  `--stream`); a value you set yourself wins. The finished view is the same as before.
 
 ### Fixed
 

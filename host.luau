@@ -2,18 +2,21 @@
 -- tern-tenantctl's host half, the only file besides window.luau that touches the `tern` global:
 --
 -- - the `tenantctl` lens: while a command runs its raw output shows (so device-code sign-ins and
---   y/N approvals stay visible and answerable); when it ends, the output becomes a native view;
+--   y/N approvals stay visible and answerable), or, once a report streams its sections, a view
+--   that fills in as they land; when it ends, the output becomes a native view;
 -- - the `action` block, where the views' actions run: a click opens an action link, which
 --   window.luau routes here (asking for any input first), and the block runs tenantctl and draws
 --   the result;
 -- - a spawn filter that gives new shells TENANTCTL_OUTPUT=json, because inside a lens tenantctl
---   writes to a terminal and would otherwise print its table format, which cuts long values.
+--   writes to a terminal and would otherwise print its table format, which cuts long values, and
+--   TENANTCTL_STREAM=1, so a report prints its sections as they land.
 
 local output = require("./lens/output")
 local render = require("./lens/render")
 local actions = require("./lens/actions")
 local run = require("./lens/run")
 local runs = require("./lens/block")
+local stream = require("./lens/stream")
 
 -- Output past this stays raw: parsing runs inside the host's 2-second budget.
 local MAX_BYTES = 4 * 1024 * 1024
@@ -59,10 +62,14 @@ type LensState = {
 	bytes: number,
 	tooLarge: boolean,
 	done: boolean,
+	-- a report's events (tenantctl --stream), drawn while it runs; not part of `lines`
+	live: stream.Live,
+	-- when the command started (`tern.now()`), for the running view's timer
+	began: number,
 	-- the parsed output, once `parsed`; nil when it can't be read
 	parsed: boolean,
 	doc: output.Doc?,
-	-- how the run started tenantctl, for the actions
+	-- how the run started tenantctl, for the actions (and, while it runs, the head line)
 	inv: actions.Invocation?,
 	-- selected row per table path
 	selected: { [string]: number? },
@@ -106,6 +113,8 @@ local lens: LensDef<LensState> = {
 			bytes = 0,
 			tooLarge = false,
 			done = false,
+			live = stream.new(MAX_BYTES),
+			began = tern.now(),
 			parsed = false,
 			doc = nil,
 			inv = nil,
@@ -115,7 +124,8 @@ local lens: LensDef<LensState> = {
 	end,
 
 	line = function(state, l)
-		if state.tooLarge then
+		-- events are read for the running view, not kept with the result's lines
+		if state.tooLarge or stream.take(state.live, l.text) then
 			return
 		end
 		state.bytes += #l.text + 1
@@ -132,16 +142,34 @@ local lens: LensDef<LensState> = {
 	end,
 
 	view = function(state)
-		if not state.done or state.tooLarge then
+		if state.tooLarge then
 			return nil
+		end
+		if not state.done then
+			-- a report's sections once it has named them; until then (and for any other output) the raw
+			-- output, where a sign-in or approval prompt shows
+			local p = stream.progress(state.live)
+			if p == nil then
+				return nil
+			end
+			if state.inv == nil then
+				state.inv = actions.invocation(state.program, state.args, state.typed, state.line, p.command)
+			end
+			return render.progress(
+				tern.ui,
+				p,
+				{ now = os.time(), selected = state.selected, opened = state.opened },
+				{ inv = state.inv, age = tern.now() - state.began, notes = output.notes(state.lines) }
+			)
 		end
 		if not state.parsed then
 			state.parsed = true
 			state.doc = output.read(state.lines, state.args)
 			state.lines = {}
-			if state.doc then
-				state.inv = actions.invocation(state.program, state.args, state.typed, state.line, state.doc.command)
-			end
+			state.live = stream.new(MAX_BYTES)
+			state.inv = if state.doc
+				then actions.invocation(state.program, state.args, state.typed, state.line, state.doc.command)
+				else nil
 		end
 		local doc = state.doc
 		if doc == nil then
@@ -390,11 +418,18 @@ local block: BlockDef<runs.State> = {
 
 tern.block.define("action", block)
 
+-- What new shells get: JSON output, and a report's sections as they land (tenantctl streams only
+-- JSON output, so a TENANTCTL_OUTPUT=table of the user's own turns both off).
+local SHELL_ENV: { [string]: string } = { TENANTCTL_OUTPUT = "json", TENANTCTL_STREAM = "1" }
+
 tern.on("spawn", function(spec: SpawnSpec): SpawnSpec?
 	-- A value the user set (login environment or this filter's predecessors) wins.
-	if tern.getenv("TENANTCTL_OUTPUT") ~= nil or spec.env.TENANTCTL_OUTPUT ~= nil then
-		return nil
+	local changed = false
+	for name, value in SHELL_ENV do
+		if tern.getenv(name) == nil and spec.env[name] == nil then
+			spec.env[name] = value
+			changed = true
+		end
 	end
-	spec.env.TENANTCTL_OUTPUT = "json"
-	return spec
+	return if changed then spec else nil
 end)
