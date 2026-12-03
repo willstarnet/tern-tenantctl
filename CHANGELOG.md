@@ -30,6 +30,12 @@ All notable changes are listed here. The format follows
   error code when it failed, *still loading* when tenantctl stopped waiting for it, and shows
   each section that landed. New shells get `TENANTCTL_STREAM=1` for this (needs a tenantctl with
   `--stream`); a value you set yourself wins. The finished view is the same as before.
+- Actions for tenantctl's new commands: a user leads with **Investigate** and **Contain**, and
+  offers **Troubleshoot Teams**, **Troubleshoot licenses**, **Offboard**, **Compare with…** and
+  **What if: sign-in…**; a group leads with **Troubleshoot**, an enterprise app with
+  **Troubleshoot**, an Autopilot device with **Troubleshoot enrollment**. The records in their
+  reports (the investigated user's rules and alerts, a group's parent groups, the policies of a
+  What If, the users of `report mfa-gaps`) get their actions too.
 
 ### Fixed
 

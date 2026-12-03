@@ -182,6 +182,29 @@ local CONTEXT: { [string]: { [string]: string } } = {
 	["health messages"] = { [""] = "health.message" },
 	["health message"] = { subject = "" },
 	["health overview"] = { degraded = "none", recentlyRestored = "none", services = "none" },
+	["investigate user"] = {
+		subject = "user",
+		["mailbox.inboxRules"] = "exchange.rule",
+		["alerts.items"] = "defender.alert",
+		["risk.detections"] = "signin",
+		directoryChanges = "none",
+		consents = "none",
+	},
+	["contain user"] = { subject = "user", steps = "none" },
+	["offboard user"] = { subject = "user", steps = "none" },
+	["troubleshoot teams"] = { subject = "user", serviceHealth = "health.issue", teamsPlans = "none" },
+	["troubleshoot license"] = { subject = "user", assignments = "none" },
+	["troubleshoot group"] = { subject = "group", nestedIn = "group", appAssignments = "none", licenses = "none" },
+	["troubleshoot app"] = { subject = "app", credentials = "none" },
+	["troubleshoot enrollment"] = {
+		["devices.autopilot"] = "autopilot.device",
+		["devices.intune"] = "intune.device",
+		enrollmentConfigurations = "intune.enrollment",
+		cleanupRules = "none",
+	},
+	["compare users"] = { subject = "a", a = "user", b = "user" },
+	["whatif signin"] = { subject = "user", enforced = "entra.ca", reportOnly = "entra.ca", undetermined = "entra.ca" },
+	["report mfa-gaps"] = { [""] = "user" },
 }
 
 local function text(v: Value, key: string): string?

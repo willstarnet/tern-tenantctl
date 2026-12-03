@@ -116,6 +116,11 @@ local KINDS: { [string]: { name: string, home: { string } } } = {
 -- An argument no rule names (a file, a query, an email to invite) is never filled from a record.
 local ARGS: { { prefix: string, arg: string, kinds: { string } } } = {
 	{ prefix = "troubleshoot mail", arg = "recipient", kinds = { "user" } },
+	{ prefix = "troubleshoot app-install", arg = "device", kinds = { "intune.device" } },
+	{ prefix = "troubleshoot app-install", arg = "app", kinds = { "intune.app" } },
+	{ prefix = "troubleshoot app", arg = "app", kinds = { "entra.app" } },
+	{ prefix = "troubleshoot enrollment", arg = "target", kinds = { "autopilot.device", "user" } },
+	{ prefix = "compare users", arg = "a", kinds = { "user" } },
 	{ prefix = "intune autopilot profiles", arg = "deployment-profile", kinds = { "autopilot.profile" } },
 	{ prefix = "intune autopilot", arg = "device", kinds = { "autopilot.device" } },
 	{ prefix = "troubleshoot device", arg = "device", kinds = { "intune.device" } },
@@ -619,6 +624,13 @@ local DOMAINS: { [string]: string } = {
 	purview = "Purview",
 	teams = "Teams",
 	health = "Health",
+	investigate = "Investigate",
+	contain = "Contain",
+	offboard = "Offboard",
+	onboard = "Onboard",
+	compare = "Compare",
+	whatif = "What if",
+	report = "Reports",
 }
 
 -- Labels the rule in `labelOf` gets wrong.
@@ -641,6 +653,12 @@ local LABELS: { [string]: string } = {
 	["purview audit mailbox-access"] = "Mailbox access audit",
 	["teams user"] = "Teams",
 	["defender threat-submit email"] = "Submit as threat",
+	["troubleshoot teams"] = "Troubleshoot Teams",
+	["troubleshoot license"] = "Troubleshoot licenses",
+	["troubleshoot enrollment"] = "Troubleshoot enrollment",
+	["troubleshoot app-install"] = "Troubleshoot app install",
+	["compare users"] = "Compare with",
+	["whatif signin"] = "What if: sign-in",
 }
 
 local VERBS: { [string]: boolean } = {
@@ -1025,9 +1043,11 @@ local SHOWN_AS: { [string]: string } = { ["defender.host"] = "defender.machine" 
 local FEATURED: { [string]: { string } } = {
 	user = {
 		"troubleshoot user",
+		"investigate user",
 		"entra users signins",
 		"entra users revoke-sessions",
 		"entra users reset-password",
+		"contain user",
 	},
 	["intune.device"] = {
 		"intune devices sync",
@@ -1042,10 +1062,10 @@ local FEATURED: { [string]: { string } } = {
 		"defender machines isolate",
 		"defender machines release",
 	},
-	["autopilot.device"] = { "intune autopilot get", "intune autopilot update" },
-	group = { "entra groups members", "entra groups add-member" },
+	["autopilot.device"] = { "troubleshoot enrollment", "intune autopilot get", "intune autopilot update" },
+	group = { "troubleshoot group", "entra groups members", "entra groups add-member" },
 	["exchange.dl"] = { "exchange dl members", "exchange dl add-member" },
-	["entra.app"] = { "entra apps consents", "entra apps disable", "entra apps enable" },
+	["entra.app"] = { "troubleshoot app", "entra apps consents", "entra apps disable", "entra apps enable" },
 	["defender.incident"] = { "defender incidents get", "defender incidents update" },
 	["defender.alert"] = { "defender alerts get", "defender alerts update" },
 	team = { "teams members", "teams channels", "teams members add" },
