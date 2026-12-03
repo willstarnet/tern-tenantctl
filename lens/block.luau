@@ -28,8 +28,10 @@ export type Run = {
 	risk: string,
 	-- the record it acted on, when not the workspace's own (a picked row, a related record)
 	target: string?,
-	-- the table row it ran for, when run on picked rows (`r4:data#2`)
+	-- the table row it ran for, when run on picked rows one process each (`r4:data#2`)
 	row: string?,
+	-- the rows it ran for, when one `--targets` run covers every picked row
+	rows: { Row }?,
 	-- seconds it took, once it ended
 	took: number?,
 	code: number?,
@@ -40,6 +42,9 @@ export type Run = {
 	doc: output.Doc?,
 	inv: actions.Invocation?,
 }
+
+-- A picked row of a `--targets` run: the value it gave tenantctl, the row and its name.
+export type Row = { target: string, row: string, name: string }
 
 -- One action in a workspace's activity: on its record, or on several picked rows.
 export type Entry = { id: number, label: string, runs: { number } }
@@ -338,14 +343,30 @@ local function absorb(state: State, into: Workspace)
 	prune(state)
 end
 
--- Approving a change (`--confirm <token>` run as `line`) settles the confirmation that asked for it.
-local function approved(state: State, line: string)
+-- Approving a change (`--confirm <token>` run as `line`) settles the confirmation that asked for it,
+-- returned.
+local function approved(state: State, line: string): Run?
+	local asked: Run? = nil
 	for _, r in state.runs do
 		local doc, inv = r.doc, r.inv
 		if r.status == "approval" and doc and doc.rerun and inv and actions.relocate(doc.rerun, inv) == line then
 			r.status = "approved"
+			asked = r
 		end
 	end
+	return asked
+end
+
+-- The workspace whose activity holds run `id`.
+local function holderOf(state: State, id: number): Workspace?
+	for _, w in state.spaces do
+		for _, e in w.activity do
+			if table.find(e.runs, id) then
+				return w
+			end
+		end
+	end
+	return nil
 end
 
 -- Takes a command line a person ran from a view and files it in a workspace. `from` is the
@@ -367,7 +388,19 @@ local function submit(state: State, line: string, cwd: string?, from: string?): 
 	local d = actions.describe(spec.args)
 	local isRead = d.risk == "read" and not d.approval
 	if d.approval then
-		approved(state, line)
+		local asked = approved(state, line)
+		-- approving a change to several rows runs it for all of them, where it was asked for
+		if asked and asked.rows then
+			local r = addRun(state, line, cwd, asked.label, asked.risk)
+			r.rows = asked.rows
+			r.target = asked.target
+			local w = holderOf(state, asked.id) or space(state, from or state.current)
+			if w then
+				addEntry(w, asked.label, { r.id })
+			end
+			prune(state)
+			return { r }
+		end
 	end
 	local started: { Run } = {}
 	if d.kind == nil or d.ref == nil then
@@ -497,26 +530,97 @@ local function bulkPlan(state: State, path: string, label: string): { Item }
 	return items
 end
 
--- Files a bulk action in the current workspace: one activity entry, one queued run per row.
-local function addBatch(state: State, label: string, items: { Item }, cwd: string?): { Run }
-	local w = space(state, state.current)
-	local out: { Run } = {}
-	local ids: { number } = {}
+-- Stands for the target in a line while the lines of several rows are compared.
+local MARK = "__TENANTCTL_TARGET__"
+
+-- One tenantctl run for every item (`tenantctl intune devices sync --targets <a>,<b> …`) and the
+-- value each gives it: when each is the same command line but for its first argument, which
+-- `--targets` stands in for. Nil when they differ in anything else, a row's record goes in another
+-- argument (a group's member), or a value can't go in a comma-separated list; such rows run one
+-- process each.
+local function bulkLine(items: { Item }): (string?, { string })
+	if #items < 2 then
+		return nil, {}
+	end
+	local shared: string? = nil
+	local name: string? = nil
+	local refs: { string } = {}
 	for _, it in items do
 		local spec = run.spec(it.line)
+		if spec == nil then
+			return nil, {}
+		end
+		local inv = actions.invocation(spec.argv[1], table.move(spec.argv, 2, #spec.argv, 1, {}), it.line, it.line)
+		local _, arg = actions.targetOf(inv.id)
+		local ref = if arg then inv.values[arg] else nil
+		if ref == nil or ref == "" or string.find(ref, ",", 1, true) or string.find(ref, MARK, 1, true) then
+			return nil, {}
+		end
+		local line = actions.rerunWith(inv, ref, MARK)
+		if line == nil or (shared and line ~= shared) then
+			return nil, {}
+		end
+		shared = line
+		name = arg
+		table.insert(refs, ref)
+	end
+	local q = actions.quote(table.concat(refs, ","))
+	if shared == nil or name == nil or q == nil then
+		return nil, {}
+	end
+	local flag = `--targets {q}`
+	-- the target given bare, as `--device <v>` or as `--device=<v>`
+	local function splice(s: string, find: string, with: string): string?
+		local i, j = string.find(s, find, 1, true)
+		return if i then string.sub(s, 1, i - 1) .. with .. string.sub(s, (j :: number) + 1) else nil
+	end
+	local line = splice(shared, `--{name} {MARK}`, flag)
+		or splice(shared, `--{name}={MARK}`, flag)
+		or splice(shared, ` {MARK}`, ` {flag}`)
+	if line == nil or string.find(line, MARK, 1, true) then
+		return nil, {}
+	end
+	return line, refs
+end
+
+-- Files a bulk action in the current workspace, as one activity entry: one `--targets` run for
+-- every row when the rows share the command line but for their record (`bulkLine`), else one
+-- queued run per row.
+local function addBatch(state: State, label: string, items: { Item }, cwd: string?): { Run }
+	local w = space(state, state.current)
+	cwd = cwd or (if w then w.cwd else nil)
+	local out: { Run } = {}
+	local ids: { number } = {}
+	local bulk, refs = bulkLine(items)
+	if bulk then
+		local spec = run.spec(bulk)
 		local d = if spec then actions.describe(spec.args) else nil
-		if d and d.approval then
-			approved(state, it.line)
+		local r = addRun(state, bulk, cwd, label, if d then d.risk else "write")
+		local rows: { Row } = {}
+		for i, it in items do
+			table.insert(rows, { target = refs[i], row = it.row, name = it.name })
 		end
-		local r = addRun(state, it.line, cwd or (if w then w.cwd else nil), label, if d then d.risk else "write")
-		if r.status == "running" then
-			r.status = "queued"
-		end
-		r.target = it.name
-		-- an approval re-run of a single change has no row
-		r.row = if it.row ~= "" then it.row else nil
+		r.rows = rows
+		r.target = `{#rows} rows`
 		table.insert(ids, r.id)
 		table.insert(out, r)
+	else
+		for _, it in items do
+			local spec = run.spec(it.line)
+			local d = if spec then actions.describe(spec.args) else nil
+			if d and d.approval then
+				approved(state, it.line)
+			end
+			local r = addRun(state, it.line, cwd, label, if d then d.risk else "write")
+			if r.status == "running" then
+				r.status = "queued"
+			end
+			r.target = it.name
+			-- an approval re-run of a single change has no row
+			r.row = if it.row ~= "" then it.row else nil
+			table.insert(ids, r.id)
+			table.insert(out, r)
+		end
 	end
 	if w and #ids > 0 then
 		addEntry(w, label, ids)
@@ -609,8 +713,9 @@ local function settle(state: State, r: Run, res: Result, took: number): { Run }
 	for _, w in named do
 		absorb(state, w)
 	end
-	-- a change is done: read its record again, unless more of its batch are still going
-	if r.status == "done" and r.risk ~= "read" and r.row == nil then
+	-- a change is done: read its record again, unless more of its batch are still going (a change to
+	-- several rows is about no one record)
+	if r.status == "done" and r.risk ~= "read" and r.row == nil and r.rows == nil then
 		local spec = r.spec
 		local d = if spec then actions.describe(spec.args) else nil
 		local w = if d and d.kind and d.ref then spaceOf(state, d.kind :: string, d.ref :: string) else nil
@@ -624,9 +729,61 @@ local function settle(state: State, r: Run, res: Result, took: number): { Run }
 	return follow
 end
 
+-- How each row of a `--targets` run went, by row: "done" or "failed" (with tenantctl's message)
+-- from its item in the result; a row a confirmation left out (not found) failed; else the run's
+-- own status (running, approval, approved) or, when the run failed as a whole, its error.
+type Outcome = { status: string, message: string? }
+
+local function outcomes(r: Run): { [string]: Outcome }
+	local out: { [string]: Outcome } = {}
+	local doc = r.doc
+	local items: { [string]: Value } = {}
+	local data = if doc and doc.kind == "success" then doc.data else nil
+	local leftOut = if doc and doc.kind == "confirm" then json.get(doc.preview, "leftOut") else nil
+	for _, list in { data, leftOut } do
+		if list and list.kind == "array" then
+			for _, item in list.items :: { Value } do
+				local target = json.text(json.get(item, "target"))
+				if target then
+					items[alias(target)] = item
+				end
+			end
+		end
+	end
+	local rows: { Row } = r.rows or {}
+	for _, row in rows do
+		local item = items[alias(row.target)]
+		local ok = json.get(item, "ok")
+		if item and ok and ok.b then
+			out[row.row] = { status = "done" }
+		elseif item then
+			out[row.row] = { status = "failed", message = json.text(json.get(json.get(item, "error"), "message")) }
+		elseif r.status == "done" or r.status == "failed" then
+			out[row.row] = { status = "failed", message = if doc then doc.message else nil }
+		else
+			out[row.row] = { status = r.status }
+		end
+	end
+	return out
+end
+
 -- The toast for a run that ended: its level, text and second line; nil for a lookup that worked.
 local function summary(state: State, r: Run): (string?, string?, string?)
-	if r.row then
+	if r.rows then
+		local doc = r.doc
+		if r.status == "approval" then
+			return "info", "Approval needed", r.label
+		elseif doc == nil or doc.kind ~= "success" then
+			return "error", `{r.label} failed`, if doc and doc.message then doc.message else nil
+		end
+		local done, failed = 0, 0
+		for _, o in outcomes(r) do
+			done += if o.status == "done" then 1 else 0
+			failed += if o.status == "done" then 0 else 1
+		end
+		local parts = if failed > 0 then `{done} done, {failed} failed` else `{done} done`
+		return if failed > 0 then "error" else "success", `{r.label} finished`, parts
+	elseif r.row then
 		-- a batch toasts once, when its last run ends
 		for _, w in state.spaces do
 			for _, e in w.activity do
@@ -695,6 +852,16 @@ local function statusText(r: Run): string
 	return word .. seconds(r.took)
 end
 
+-- A row's **Last action** badge: the action once done, `… failed`, or where it stands.
+local function markOf(label: string, status: string, message: string?): render.Mark
+	local text = if status == "done"
+		then label
+		elseif status == "failed" then `{label} failed`
+		elseif status == "approval" then "Approve"
+		else status
+	return { text = text, tone = TONES[status], title = message }
+end
+
 -- What the view draws runs with: lines running now, picks and per-row marks.
 local function common(state: State, now: number): render.Opts
 	local busy: { [string]: boolean } = {}
@@ -703,18 +870,13 @@ local function common(state: State, now: number): render.Opts
 		if r.status == "running" or r.status == "queued" then
 			busy[r.line] = true
 		end
-		if r.row then
+		if r.rows then
+			for row, o in outcomes(r) do
+				marks[row] = markOf(r.label, o.status, o.message)
+			end
+		elseif r.row then
 			local doc = r.doc
-			local text = if r.status == "done"
-				then r.label
-				elseif r.status == "failed" then `{r.label} failed`
-				elseif r.status == "approval" then "Approve"
-				else r.status
-			marks[r.row] = {
-				text = text,
-				tone = TONES[r.status],
-				title = if doc and doc.message then doc.message else nil,
-			}
+			marks[r.row] = markOf(r.label, r.status, if doc then doc.message else nil)
 		end
 	end
 	return {
@@ -767,6 +929,45 @@ local function entryView(ui: UI, state: State, w: Workspace, e: Entry, newest: b
 	end
 	if #runs == 0 then
 		return ui.text(ui.span(e.label, "muted"))
+	end
+	if #runs == 1 and runs[1].rows then
+		-- one `--targets` run: each row's outcome, and the run itself while it goes, asks to be
+		-- approved, or failed as a whole
+		local r = runs[1]
+		local doc = r.doc
+		local rows = r.rows :: { Row }
+		local byRow = outcomes(r)
+		local children: { Node } = {
+			with(ui.row({ copyButton(ui, r.line), ui.text(ui.span(r.line, "code")) }), { align = "center" }),
+		}
+		for _, row in rows do
+			local o = byRow[row.row]
+			local spans: { Span } = {
+				ui.span(if row.name ~= "" then row.name else row.target, "strong"),
+				ui.span(
+					`  {if o.status == "approval" then "needs approval" else o.status}`,
+					TONES[o.status] or "muted"
+				),
+			}
+			if o.message then
+				table.insert(spans, ui.span(`  {o.message}`, "muted"))
+			end
+			table.insert(children, ui.text(spans))
+		end
+		if doc == nil or doc.kind ~= "success" then
+			table.insert(children, body(ui, r, base))
+		end
+		local head: { Span } = {
+			ui.span(e.label, "strong"),
+			ui.span(`  {#rows} rows`, "muted"),
+			ui.span(`  {statusText(r)}`, TONES[r.status] or "muted"),
+		}
+		return with(ui.section(head, children), {
+			collapsible = true,
+			collapsed = not newest and r.status ~= "approval",
+			key = `e{e.id}`,
+			tone = TONES[r.status],
+		})
 	end
 	if #runs == 1 and runs[1].row == nil then
 		local r = runs[1]
@@ -1028,6 +1229,7 @@ local function save(state: State): any
 			risk = r.risk,
 			target = r.target,
 			row = r.row,
+			rows = r.rows,
 			took = r.took,
 			code = r.code,
 			out = if r.out then string.sub(r.out, 1, MAX_SAVED) else nil,
@@ -1057,6 +1259,20 @@ local function save(state: State): any
 	return { version = 2, next = state.next, current = state.current, runs = runs, spaces = spaces }
 end
 
+-- A saved `--targets` run's rows, keeping only well-formed ones.
+local function rowsOf(saved: any): { Row }?
+	if type(saved) ~= "table" then
+		return nil
+	end
+	local out: { Row } = {}
+	for _, x in saved do
+		if type(x) == "table" and type(x.target) == "string" and type(x.row) == "string" then
+			table.insert(out, { target = x.target, row = x.row, name = tostring(x.name or "") })
+		end
+	end
+	return if #out > 0 then out else nil
+end
+
 local function restore(saved: any): State
 	local state = new()
 	if type(saved) ~= "table" or saved.version ~= 2 then
@@ -1076,6 +1292,7 @@ local function restore(saved: any): State
 				risk = tostring(s.risk or "write"),
 				target = s.target,
 				row = s.row,
+				rows = rowsOf(s.rows),
 				took = s.took,
 				code = s.code,
 				out = s.out,
@@ -1115,6 +1332,7 @@ return {
 	submit = submit,
 	refresh = refresh,
 	bulkPlan = bulkPlan,
+	bulkLine = bulkLine,
 	addBatch = addBatch,
 	approvals = approvals,
 	due = due,

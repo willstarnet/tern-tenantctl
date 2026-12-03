@@ -168,7 +168,13 @@ describe("actions on a selected row", function()
 		for _, col in columns do
 			table.insert(heads, fake.texts(col)[1])
 		end
-		expect(heads).toEqual({ "Defender", "Exchange", "SharePoint", "Teams", "Purview" })
+		expect(heads).toEqual({ "Defender", "Exchange", "SharePoint", "Teams", "Purview", "What if" })
+	end)
+
+	it("leads a user's actions with investigating and containing the account", function()
+		local bar = lines(bars(view("users-get.json", "tenantctl entra users get jane"))[1])
+		expect(bar["Look up"]).toContain("Investigate")
+		expect(bar["Change"]).toContain("Contain")
 	end)
 
 	it("reaches the device's user", function()

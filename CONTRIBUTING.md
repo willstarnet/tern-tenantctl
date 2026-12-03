@@ -59,8 +59,9 @@ downloads the published SDK's. Re-run it after upgrading Tern.
   aliases its details give it) or per command about no record, each with its lookups' tabs and its
   activity. `submit` files a line (`actions.describe` says which record it acts on, its label and
   risk) and returns the runs to start; `settle` records how one ended and returns what follows
-  (the record read again after a change). `host.luau` starts the processes, a few at a time for
-  picked rows (`due`).
+  (the record read again after a change). Picked rows run as one `--targets` run when their lines
+  differ only in the record (`bulkLine`), its items mapped back to the rows' marks; otherwise
+  `host.luau` starts one process per row, a few at a time (`due`).
 - **Look up**, **Manage** and a related record's button send `open=<record path>|<panel>`, which
   the lens or block keeps in its state (`opened`) and draws as columns of buttons on its next
   view. Tern's `menu` node would do, but it neither opens nor sends in a lens view. In the block,

@@ -6,6 +6,8 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-02
+
 ### Changed
 
 - A record's actions show on labeled lines instead of behind panels: **Look up** lists every
@@ -15,11 +17,27 @@ All notable changes are listed here. The format follows
   holds the related records' buttons.
 - **BitLocker key** shows the recovery keys, not only their ids (it runs `bitlocker-key --reveal`;
   tenantctl records the reveal in the Entra audit log). **Reveal BitLocker key** is gone.
+- An action on picked rows runs once for all of them (`tenantctl … --targets <a>,<b>,…`; needs a
+  tenantctl with `--targets`) instead of once per row, so a change to several rows asks for one
+  approval, and with `confirmMode token` one **Approve** runs it for the whole set instead of
+  **Approve all**. Each row's **Last action** still says how it went. Rows whose command lines
+  differ in more than the record still run one at a time.
 
 ### Added
 
 - A `bitlocker-key` run without `--reveal` leads with **Reveal keys**, and a `laps` run without it
   with **Reveal LAPS password**.
+- Reports (`troubleshoot …`, `investigate …`) fill in while they run: once tenantctl names the
+  sections it checks, the view lists them, each with a check and its time when it is in, its
+  error code when it failed, *still loading* when tenantctl stopped waiting for it, and shows
+  each section that landed. New shells get `TENANTCTL_STREAM=1` for this (needs a tenantctl with
+  `--stream`); a value you set yourself wins. The finished view is the same as before.
+- Actions for tenantctl's new commands: a user leads with **Investigate** and **Contain**, and
+  offers **Troubleshoot Teams**, **Troubleshoot licenses**, **Offboard**, **Compare with…** and
+  **What if: sign-in…**; a group leads with **Troubleshoot**, an enterprise app with
+  **Troubleshoot**, an Autopilot device with **Troubleshoot enrollment**. The records in their
+  reports (the investigated user's rules and alerts, a group's parent groups, the policies of a
+  What If, the users of `report mfa-gaps`) get their actions too.
 
 ### Fixed
 
@@ -105,7 +123,8 @@ All notable changes are listed here. The format follows
 - Reads tenantctl's JSON, its table format and `--csv`.
 - New shells get `TENANTCTL_OUTPUT=json` unless it is already set.
 
-[Unreleased]: https://github.com/willstarnet/tern-tenantctl/compare/v0.4.1...HEAD
+[Unreleased]: https://github.com/willstarnet/tern-tenantctl/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/willstarnet/tern-tenantctl/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/willstarnet/tern-tenantctl/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/willstarnet/tern-tenantctl/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/willstarnet/tern-tenantctl/compare/v0.2.0...v0.3.0
